@@ -1,0 +1,1290 @@
+<!DOCTYPE html>
+<html lang="th">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>Force & Motion AR: เจ้าแห่งแรง</title>
+    
+    <script src="https://cdn.tailwindcss.com"></script>
+    
+    <!-- MediaPipe Hands & Camera Utils CDN -->
+    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/camera_utils/camera_utils.js" crossorigin="anonymous"></script>
+    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/drawing_utils/drawing_utils.js" crossorigin="anonymous"></script>
+    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/hands/hands.js" crossorigin="anonymous"></script>
+    
+    <!-- Font Awesome for Icons -->
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
+    
+    <style>
+        @import url('https://fonts.googleapis.com/css2?family=Kanit:ital,wght@0,300;0,400;0,600;0,700;1,400&display=swap');
+        
+        * {
+            box-sizing: border-box;
+            user-select: none;
+            -webkit-user-select: none;
+            touch-action: none;
+        }
+
+        body {
+            font-family: 'Kanit', sans-serif;
+            margin: 0;
+            padding: 0;
+            overflow: hidden;
+            background-color: #0b0f19;
+            color: #ffffff;
+        }
+
+        #game-canvas {
+            position: absolute;
+            top: 0;
+            left: 0;
+            width: 100vw;
+            height: 100vh;
+            z-index: 10;
+        }
+
+        #input-video {
+            display: none;
+        }
+
+        /* Glassmorphism Panel Styling */
+        .glass-panel {
+            background: rgba(15, 23, 42, 0.88);
+            backdrop-filter: blur(16px);
+            -webkit-backdrop-filter: blur(16px);
+            border: 1px solid rgba(255, 255, 255, 0.22);
+            box-shadow: 0 10px 40px 0 rgba(0, 0, 0, 0.6);
+        }
+
+        .glass-panel-accent {
+            background: rgba(6, 182, 212, 0.25);
+            backdrop-filter: blur(12px);
+            border: 1px solid rgba(6, 182, 212, 0.5);
+        }
+
+        /* High-Contrast Neon Text Effects */
+        .neon-text-cyan {
+            text-shadow: 0 0 12px rgba(6, 182, 212, 0.9), 0 0 24px rgba(6, 182, 212, 0.6);
+        }
+
+        .neon-text-yellow {
+            text-shadow: 0 0 12px rgba(250, 204, 21, 0.9), 0 0 24px rgba(250, 204, 21, 0.6);
+        }
+
+        /* UI Layer Pointer Events */
+        #ui-layer {
+            position: absolute;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            z-index: 20;
+            pointer-events: none;
+            display: flex;
+            flex-direction: column;
+            justify-content: space-between;
+        }
+
+        .pointer-events-auto {
+            pointer-events: auto;
+        }
+
+        /* Keyframe Animations */
+        @keyframes float {
+            0% { transform: translateY(0px) rotate(0deg); }
+            50% { transform: translateY(-8px) rotate(1.5deg); }
+            100% { transform: translateY(0px) rotate(0deg); }
+        }
+        .animate-float {
+            animation: float 4s ease-in-out infinite;
+        }
+
+        @keyframes pulse-glow {
+            0%, 100% { opacity: 0.85; transform: scale(1); }
+            50% { opacity: 1; transform: scale(1.03); }
+        }
+        .animate-pulse-glow {
+            animation: pulse-glow 2s infinite ease-in-out;
+        }
+
+        @keyframes slide-up {
+            from { transform: translateY(30px); opacity: 0; }
+            to { transform: translateY(0); opacity: 1; }
+        }
+        .animate-slide-up {
+            animation: slide-up 0.35s ease-out forwards;
+        }
+
+        /* Custom Scrollbar for Modal Text */
+        ::-webkit-scrollbar {
+            width: 6px;
+        }
+        ::-webkit-scrollbar-thumb {
+            background: rgba(6, 182, 212, 0.4);
+            border-radius: 3px;
+        }
+    </style>
+</head>
+<body>
+
+    <!-- Hidden HTML5 Video element for MediaPipe input -->
+    <video id="input-video" playsinline></video>
+
+    <canvas id="game-canvas"></canvas>
+
+    <!-- UI Overlay Layer -->
+    <div id="ui-layer" class="p-3 sm:p-5">
+        
+        <!-- TOP HUD BAR -->
+        <div id="hud" class="hidden flex justify-between items-start w-full gap-2">
+            <!-- Left Panel: Game Progress Stats -->
+            <div class="glass-panel rounded-2xl p-3 sm:p-4 flex items-center gap-3 sm:gap-5 pointer-events-auto border-l-4 border-cyan-400 shadow-2xl">
+                <div class="flex flex-col">
+                    <span class="text-xs text-cyan-300 font-bold tracking-wider uppercase">ด่านที่ <span id="ui-level" class="text-yellow-400 font-black text-base sm:text-lg">1</span>/3</span>
+                    <span class="text-xl sm:text-2xl font-black text-white" id="ui-score">0 <span class="text-xs text-cyan-300 font-normal">คะแนน</span></span>
+                </div>
+                <div class="h-8 w-0.5 bg-white/20"></div>
+                <div class="flex flex-col items-center">
+                    <span class="text-[11px] text-gray-300 font-semibold">เวลา</span>
+                    <span class="text-sm sm:text-base font-mono font-extrabold text-yellow-300" id="ui-timer">00:00</span>
+                </div>
+            </div>
+            
+            <!-- Right Panel: Status, Toolbar & Gestures Info -->
+            <div class="flex flex-col items-end gap-2 pointer-events-auto">
+                <div class="flex items-center gap-2">
+                    <!-- Quick Toolbar Buttons -->
+                    <button id="btn-toggle-sound" class="glass-panel w-9 h-9 rounded-xl flex items-center justify-center text-cyan-300 hover:text-white hover:bg-cyan-500/30 transition-all" title="เปิด/ปิดเสียง">
+                        <i class="fa-solid fa-volume-high text-sm"></i>
+                    </button>
+                    <button id="btn-toggle-camera" class="glass-panel w-9 h-9 rounded-xl flex items-center justify-center text-cyan-300 hover:text-white hover:bg-cyan-500/30 transition-all" title="สลับพื้นหลังกล้อง">
+                        <i class="fa-solid fa-video text-sm"></i>
+                    </button>
+                    
+                    <div class="glass-panel rounded-xl px-3 py-1.5 text-xs text-white font-bold flex items-center gap-2">
+                        <span id="ui-status-dot" class="w-2.5 h-2.5 rounded-full bg-amber-400 shadow-[0_0_8px_#fbbf24] animate-pulse"></span>
+                        <span id="ui-status-text" class="hidden sm:inline">โหมดสัมผัส/เมาส์</span>
+                        <span class="text-gray-400">|</span>
+                        <span class="font-mono text-cyan-300 text-[11px]">FPS: <span id="ui-fps">0</span></span>
+                    </div>
+                </div>
+                
+                <!-- Combo Badge -->
+                <div id="ui-combo" class="hidden glass-panel-accent px-3 py-1 rounded-full text-base sm:text-lg font-extrabold text-yellow-300 italic neon-text-yellow transition-all duration-300 transform scale-0">
+                    🔥 Combo x<span id="ui-combo-count">2</span>!
+                </div>
+            </div>
+        </div>
+
+        <!-- Educational Instant Feedback Toast (When Item is Matched) -->
+        <div id="edu-toast" class="hidden absolute top-20 left-1/2 transform -translate-x-1/2 glass-panel border border-cyan-400/50 rounded-2xl p-4 max-w-md w-[90%] pointer-events-auto z-40 animate-slide-up shadow-2xl">
+            <div class="flex items-start gap-3">
+                <div class="w-10 h-10 rounded-xl bg-cyan-500/20 text-cyan-300 flex items-center justify-center shrink-0 text-xl">
+                    💡
+                </div>
+                <div>
+                    <h4 class="text-xs font-bold text-cyan-300 tracking-wider uppercase mb-0.5" id="toast-title">เกร็ดความรู้ฟิสิกส์</h4>
+                    <p class="text-xs sm:text-sm text-gray-100 font-normal leading-relaxed" id="toast-desc">คำอธิบายหลักการวิทยาศาสตร์</p>
+                </div>
+            </div>
+        </div>
+
+        <!-- Level Transition Banner -->
+        <div id="level-instruction" class="hidden absolute top-1/3 left-1/2 transform -translate-x-1/2 -translate-y-1/2 glass-panel rounded-3xl p-6 sm:p-8 text-center max-w-lg w-[90%] transition-all duration-500 z-30 border border-cyan-500/40">
+            <div class="inline-block px-4 py-1 bg-cyan-500/20 text-cyan-300 rounded-full text-xs font-bold mb-3 tracking-widest uppercase">ภารกิจทดลอง</div>
+            <h2 class="text-2xl sm:text-3xl font-extrabold text-white mb-2" id="instruction-title">ด่านที่ 1</h2>
+            <p class="text-cyan-200 text-sm sm:text-base font-light" id="instruction-desc">แยกประเภทแรงดึงและแรงผลัก</p>
+        </div>
+
+        <!-- START SCREEN MODAL -->
+        <div id="screen-start" class="absolute inset-0 flex items-center justify-center pointer-events-auto bg-slate-950/90 backdrop-blur-md z-50 p-4">
+            <div class="glass-panel p-6 sm:p-8 rounded-3xl flex flex-col items-center max-w-lg w-full border-t border-white/20 shadow-2xl relative overflow-hidden">
+                <div class="absolute -top-12 -right-12 w-40 h-40 bg-cyan-500/10 rounded-full blur-3xl"></div>
+                <div class="absolute -bottom-12 -left-12 w-40 h-40 bg-blue-500/10 rounded-full blur-3xl"></div>
+
+                <div class="w-20 h-20 bg-gradient-to-tr from-cyan-500 to-blue-600 rounded-2xl flex items-center justify-center mb-4 shadow-[0_0_30px_rgba(6,182,212,0.5)] animate-float">
+                    <i class="fa-solid fa-atom text-4xl text-white"></i>
+                </div>
+                
+                <h1 class="text-2xl sm:text-3xl font-extrabold mb-1 text-center text-transparent bg-clip-text bg-gradient-to-r from-cyan-300 via-blue-400 to-indigo-300">Force & Motion AR</h1>
+                <p class="text-cyan-400 text-xs sm:text-sm font-semibold tracking-widest mb-5 uppercase">เจ้าแห่งแรงและการเคลื่อนที่</p>
+                
+                <div class="w-full bg-slate-900/80 rounded-2xl p-4 mb-5 text-xs text-gray-300 space-y-2.5 border border-slate-800">
+                    <div class="flex items-center gap-3">
+                        <span class="w-7 h-7 rounded-lg bg-cyan-500/20 text-cyan-400 flex items-center justify-center text-sm shrink-0"><i class="fa-solid fa-hand-back-fist"></i></span>
+                        <span><b>การควบคุม AR:</b> เปิดกล้องใช้นิ้วชี้+นิ้วโป้ง <b>"จีบเข้าหากัน"</b> เพื่อจับวัตถุ</span>
+                    </div>
+                    <div class="flex items-center gap-3">
+                        <span class="w-7 h-7 rounded-lg bg-blue-500/20 text-blue-400 flex items-center justify-center text-sm shrink-0"><i class="fa-solid fa-mouse-pointer"></i></span>
+                        <span><b>การควบคุมสัมผัส:</b> สามารถใช้ Mouse Click หรือลากนิ้วบนหน้าจอได้ทันที</span>
+                    </div>
+                    <div class="flex items-center gap-3">
+                        <span class="w-7 h-7 rounded-lg bg-amber-500/20 text-amber-400 flex items-center justify-center text-sm shrink-0"><i class="fa-solid fa-graduation-cap"></i></span>
+                        <span><b>เรียนรู้:</b> วิเคราะห์แรงดึง, แรงผลัก, ผลของแรง และแรงเสียดทาน</span>
+                    </div>
+                </div>
+
+                <div id="loading-status" class="text-xs text-cyan-400 mb-4 flex items-center gap-2">
+                    <i class="fa-solid fa-circle-notch fa-spin"></i> กำลังเตรียมพร้อมระบบ...
+                </div>
+
+                <!-- Choice Buttons -->
+                <div class="grid grid-cols-1 sm:grid-cols-2 gap-3 w-full">
+                    <button id="btn-start-ar" class="py-3.5 px-4 rounded-xl bg-gradient-to-r from-cyan-500 to-blue-600 font-bold text-sm text-white shadow-lg shadow-cyan-500/25 hover:scale-[1.02] transition-all flex items-center justify-center gap-2">
+                        <i class="fa-solid fa-camera"></i> เล่นด้วยกล้อง AR
+                    </button>
+                    <button id="btn-start-touch" class="py-3.5 px-4 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-600 font-bold text-sm text-gray-200 hover:text-white transition-all flex items-center justify-center gap-2">
+                        <i class="fa-solid fa-hand-pointer"></i> เล่นด้วยสัมผัส/เมาส์
+                    </button>
+                </div>
+            </div>
+        </div>
+
+        <!-- LEVEL COMPLETION KNOWLEDGE SUMMARY MODAL -->
+        <div id="screen-level-summary" class="hidden absolute inset-0 flex items-center justify-center pointer-events-auto bg-slate-950/92 backdrop-blur-md z-50 p-4">
+            <div class="glass-panel p-6 sm:p-8 rounded-3xl flex flex-col items-center max-w-lg w-full border-t border-cyan-400/30 shadow-2xl relative overflow-hidden animate-slide-up">
+                
+                <div class="w-16 h-16 bg-cyan-500/20 rounded-2xl border border-cyan-400/40 flex items-center justify-center text-3xl text-cyan-300 mb-3 shadow-[0_0_20px_rgba(6,182,212,0.4)]">
+                    🎓
+                </div>
+
+                <div class="inline-block px-3 py-1 bg-cyan-500/20 text-cyan-300 rounded-full text-xs font-bold mb-1 tracking-widest uppercase">
+                    ผ่านด่านที่ <span id="summary-level-num">1</span> สำเร็จ!
+                </div>
+                <h2 class="text-xl sm:text-2xl font-black text-white mb-4 text-center" id="summary-level-title">สรุปบทเรียนประจำด่าน</h2>
+                
+                <!-- Knowledge Card Container -->
+                <div class="w-full bg-slate-900/90 rounded-2xl p-4 mb-6 border border-slate-800 space-y-3 max-h-[55vh] overflow-y-auto" id="summary-points-container">
+                    <!-- Dynamic Educational Points will be inserted here -->
+                </div>
+
+                <button id="btn-next-level" class="w-full py-3.5 rounded-xl bg-gradient-to-r from-cyan-500 to-blue-600 font-bold text-sm sm:text-base text-white shadow-lg shadow-cyan-500/30 transition-all hover:scale-[1.02] flex items-center justify-center gap-2">
+                    <span>ลุยต่อด่านถัดไป</span> <i class="fa-solid fa-arrow-right"></i>
+                </button>
+            </div>
+        </div>
+
+        <!-- VICTORY / END GAME MODAL -->
+        <div id="screen-end" class="hidden absolute inset-0 flex items-center justify-center pointer-events-auto bg-slate-950/90 backdrop-blur-lg z-50 p-4">
+            <div class="glass-panel p-6 sm:p-8 rounded-3xl flex flex-col items-center max-w-md w-full text-center border-t border-white/20 shadow-2xl relative">
+                
+                <div class="w-20 h-20 bg-yellow-500/20 rounded-full flex items-center justify-center text-4xl text-yellow-400 mb-3 animate-bounce">
+                    🏆
+                </div>
+
+                <h2 class="text-xs font-bold text-cyan-400 tracking-widest uppercase mb-1">🎉 Mission Accomplished!</h2>
+                <h1 class="text-2xl sm:text-3xl font-extrabold mb-1 text-transparent bg-clip-text bg-gradient-to-r from-yellow-300 via-amber-400 to-orange-500">พิชิตภารกิจวิทยาศาสตร์!</h1>
+                <p class="text-xs text-gray-300 mb-5">คุณได้เรียนรู้เรื่องแรงและการเคลื่อนที่ครบถ้วนแล้ว</p>
+                
+                <!-- Performance Summary Card -->
+                <div class="w-full bg-slate-900/70 rounded-2xl p-4 mb-5 border border-white/10 space-y-3">
+                    <div class="flex justify-between items-center text-xs sm:text-sm">
+                        <span class="text-gray-400"><i class="fa-solid fa-star text-yellow-400 mr-1.5"></i>ระดับดาวที่ได้</span>
+                        <div class="flex gap-1 text-yellow-400 text-lg" id="final-stars">
+                            <!-- Dynamic Stars -->
+                        </div>
+                    </div>
+                    <div class="h-px w-full bg-white/10"></div>
+                    <div class="flex justify-between items-center text-xs sm:text-sm">
+                        <span class="text-gray-400"><i class="fa-solid fa-trophy text-amber-400 mr-1.5"></i>คะแนนรวมทั้งหมด</span>
+                        <span class="text-lg sm:text-xl font-bold text-cyan-300" id="final-score">0</span>
+                    </div>
+                    <div class="flex justify-between items-center text-xs sm:text-sm">
+                        <span class="text-gray-400"><i class="fa-solid fa-stopwatch text-cyan-400 mr-1.5"></i>เวลาที่ใช้</span>
+                        <span class="text-xs sm:text-sm font-mono text-white" id="final-time">00:00</span>
+                    </div>
+                    <div class="h-px w-full bg-white/10"></div>
+                    <div class="text-xs text-cyan-200 bg-cyan-950/40 p-2.5 rounded-xl border border-cyan-800/40 font-medium" id="final-rank">
+                        ระดับ: ผู้เชี่ยวชาญฟิสิกส์รุ่นเยาว์
+                    </div>
+                </div>
+
+                <button id="btn-restart" class="w-full py-3.5 rounded-xl bg-gradient-to-r from-emerald-500 to-teal-600 font-bold text-sm sm:text-base text-white shadow-lg shadow-teal-500/30 transition-all hover:scale-105">
+                    <i class="fa-solid fa-rotate-right mr-2"></i> เล่นใหม่อีกครั้ง
+                </button>
+            </div>
+        </div>
+    </div>
+
+    <script>
+        // Web Audio Synthesizer for Zero-Dependency Sound Effects
+        class SoundEngine {
+            constructor() {
+                this.ctx = null;
+                this.isMuted = false;
+            }
+
+            init() {
+                if (!this.ctx) {
+                    const AudioContext = window.AudioContext || window.webkitAudioContext;
+                    if (AudioContext) this.ctx = new AudioContext();
+                }
+                if (this.ctx && this.ctx.state === 'suspended') {
+                    this.ctx.resume();
+                }
+            }
+
+            playPinch() {
+                if (this.isMuted) return;
+                this.init();
+                if (!this.ctx) return;
+                const osc = this.ctx.createOscillator();
+                const gain = this.ctx.createGain();
+                osc.type = 'sine';
+                osc.frequency.setValueAtTime(440, this.ctx.currentTime);
+                osc.frequency.exponentialRampToValueAtTime(880, this.ctx.currentTime + 0.08);
+                gain.gain.setValueAtTime(0.15, this.ctx.currentTime);
+                gain.gain.exponentialRampToValueAtTime(0.01, this.ctx.currentTime + 0.08);
+                osc.connect(gain);
+                gain.connect(this.ctx.destination);
+                osc.start();
+                osc.stop(this.ctx.currentTime + 0.08);
+            }
+
+            playCorrect() {
+                if (this.isMuted) return;
+                this.init();
+                if (!this.ctx) return;
+                const notes = [523.25, 659.25, 783.99]; // C5, E5, G5
+                notes.forEach((freq, i) => {
+                    const osc = this.ctx.createOscillator();
+                    const gain = this.ctx.createGain();
+                    osc.type = 'triangle';
+                    osc.frequency.setValueAtTime(freq, this.ctx.currentTime + i * 0.08);
+                    gain.gain.setValueAtTime(0.2, this.ctx.currentTime + i * 0.08);
+                    gain.gain.exponentialRampToValueAtTime(0.001, this.ctx.currentTime + i * 0.08 + 0.3);
+                    osc.connect(gain);
+                    gain.connect(this.ctx.destination);
+                    osc.start(this.ctx.currentTime + i * 0.08);
+                    osc.stop(this.ctx.currentTime + i * 0.08 + 0.3);
+                });
+            }
+
+            playWrong() {
+                if (this.isMuted) return;
+                this.init();
+                if (!this.ctx) return;
+                const osc = this.ctx.createOscillator();
+                const gain = this.ctx.createGain();
+                osc.type = 'sawtooth';
+                osc.frequency.setValueAtTime(160, this.ctx.currentTime);
+                osc.frequency.linearRampToValueAtTime(110, this.ctx.currentTime + 0.25);
+                gain.gain.setValueAtTime(0.2, this.ctx.currentTime);
+                gain.gain.exponentialRampToValueAtTime(0.01, this.ctx.currentTime + 0.25);
+                osc.connect(gain);
+                gain.connect(this.ctx.destination);
+                osc.start();
+                osc.stop(this.ctx.currentTime + 0.25);
+            }
+
+            playLevelComplete() {
+                if (this.isMuted) return;
+                this.init();
+                if (!this.ctx) return;
+                const notes = [523.25, 659.25, 783.99, 1046.50]; // C5, E5, G5, C6
+                notes.forEach((freq, i) => {
+                    const osc = this.ctx.createOscillator();
+                    const gain = this.ctx.createGain();
+                    osc.type = 'sine';
+                    osc.frequency.setValueAtTime(freq, this.ctx.currentTime + i * 0.1);
+                    gain.gain.setValueAtTime(0.2, this.ctx.currentTime + i * 0.1);
+                    gain.gain.exponentialRampToValueAtTime(0.001, this.ctx.currentTime + i * 0.1 + 0.4);
+                    osc.connect(gain);
+                    gain.connect(this.ctx.destination);
+                    osc.start(this.ctx.currentTime + i * 0.1);
+                    osc.stop(this.ctx.currentTime + i * 0.1 + 0.4);
+                });
+            }
+
+            playVictory() {
+                if (this.isMuted) return;
+                this.init();
+                if (!this.ctx) return;
+                const notes = [440, 554.37, 659.25, 880]; // A4, C#5, E5, A5
+                notes.forEach((freq, i) => {
+                    const osc = this.ctx.createOscillator();
+                    const gain = this.ctx.createGain();
+                    osc.type = 'sine';
+                    osc.frequency.setValueAtTime(freq, this.ctx.currentTime + i * 0.12);
+                    gain.gain.setValueAtTime(0.25, this.ctx.currentTime + i * 0.12);
+                    gain.gain.exponentialRampToValueAtTime(0.001, this.ctx.currentTime + i * 0.12 + 0.5);
+                    osc.connect(gain);
+                    gain.connect(this.ctx.destination);
+                    osc.start(this.ctx.currentTime + i * 0.12);
+                    osc.stop(this.ctx.currentTime + i * 0.12 + 0.5);
+                });
+            }
+        }
+
+        const audioSynth = new SoundEngine();
+
+        const videoElement = document.getElementById('input-video');
+        const canvasElement = document.getElementById('game-canvas');
+        const canvasCtx = canvasElement.getContext('2d');
+        
+        // UI Elements References
+        const uiScore = document.getElementById('ui-score');
+        const uiLevel = document.getElementById('ui-level');
+        const uiTimer = document.getElementById('ui-timer');
+        const uiFps = document.getElementById('ui-fps');
+        const uiCombo = document.getElementById('ui-combo');
+        const uiComboCount = document.getElementById('ui-combo-count');
+        const uiStatusDot = document.getElementById('ui-status-dot');
+        const uiStatusText = document.getElementById('ui-status-text');
+        
+        const screenStart = document.getElementById('screen-start');
+        const screenLevelSummary = document.getElementById('screen-level-summary');
+        const screenEnd = document.getElementById('screen-end');
+        
+        const btnStartAR = document.getElementById('btn-start-ar');
+        const btnStartTouch = document.getElementById('btn-start-touch');
+        const btnNextLevel = document.getElementById('btn-next-level');
+        const btnRestart = document.getElementById('btn-restart');
+        
+        const btnToggleSound = document.getElementById('btn-toggle-sound');
+        const btnToggleCamera = document.getElementById('btn-toggle-camera');
+        
+        const loadingStatus = document.getElementById('loading-status');
+        const instructionUI = document.getElementById('level-instruction');
+        const eduToast = document.getElementById('edu-toast');
+
+        // Central Application State
+        const state = {
+            isRunning: false,
+            currentLevelIndex: 0,
+            score: 0,
+            combo: 0,
+            startTime: 0,
+            elapsedSeconds: 0,
+            timerInterval: null,
+            useCameraBackground: true,
+            cameraActive: false,
+            
+            // Input System
+            input: {
+                x: 0.5, y: 0.5, 
+                isGrabbing: false,
+                isHovering: false,
+                source: 'mouse', // 'hand', 'mouse', 'touch'
+                handLandmarks: null
+            },
+            
+            // Interaction State
+            draggedItem: null,
+            grabOffset: { x: 0, y: 0 },
+            
+            // Graphics Performance
+            lastTime: 0,
+            fps: 0,
+            particles: [],
+            
+            // Active Game Scene Data
+            targets: [],
+            items: []
+        };
+
+        const QUESTION_POOL = {
+            level1: [
+                { id: 'p1', targetId: 'push', text: 'เตะลูกฟุตบอล', emoji: '⚽', explanation: 'แรงผลัก (Push Force): เกิดจากการออกแรงดันวัตถุออกจากตัว ทำให้วัตถุเคลื่อนที่ไปข้างหน้า' },
+                { id: 'p2', targetId: 'pull', text: 'เล่นชักเย่อ', emoji: '🪢', explanation: 'แรงดึง (Pull Force): เกิดจากการออกแรงดึงวัตถุเข้าหาตัว เพื่อให้เคลื่อนที่ตามทิศทางเรา' },
+                { id: 'p3', targetId: 'push', text: 'เข็นรถช้อปปิ้ง', emoji: '🛒', explanation: 'แรงผลัก: ออกแรงดันรถให้เคลื่อนที่ไปข้างหน้าห่างจากผู้เข็น' },
+                { id: 'p4', targetId: 'pull', text: 'เปิดลิ้นชักเข้าหาตัว', emoji: '🗄️', explanation: 'แรงดึง: การดึงมือเข้าหาตัวเพื่อให้ช่องลิ้นชักเลื่อนเปิดออก' },
+                { id: 'p5', targetId: 'push', text: 'กดกริ่งประตู', emoji: '🔔', explanation: 'แรงผลัก: การใช้นิ้วกดดันปุ่มกริ่งเข้าไปด้านใน' },
+                { id: 'p6', targetId: 'pull', text: 'ลากกระเป๋าเดินทาง', emoji: '🧳', explanation: 'แรงดึง: การออกแรงลากที่คันจับเพื่อให้กระเป๋าขยับตามหลังมา' }
+            ],
+            level2: [
+                { id: 'm1', targetId: 'faster', text: 'ผลักรถเร่งเครื่องทิศทางเดิม', emoji: '🏎️', explanation: 'เร็วขึ้น: เมื่อออกแรงไปในทิศทางเดียวกับการเคลื่อนที่ จะเพิ่มความเร็ววัตถุ' },
+                { id: 'm2', targetId: 'slower', text: 'ออกแรงต้านวัตถุที่ไถลมา', emoji: '🛑', explanation: 'ช้าลง/หยุด: แรงต้านมีทิศทางตรงข้ามกับการเคลื่อนที่ ทำให้วัตถุสูญเสียความเร็ว' },
+                { id: 'm3', targetId: 'change_dir', text: 'ใช้ไม้แบดมินตันตีลูกโต้กลับ', emoji: '🏸', explanation: 'เปลี่ยนทิศทาง: แรงกระทำใหม่ทำมุมกับทิศเดิม ทำให้วัตถุเบี่ยงเบนเส้นทาง' },
+                { id: 'm4', targetId: 'start_move', text: 'ผลักกล่องหยุดนิ่งบนพื้น', emoji: '📦', explanation: 'เริ่มเคลื่อนที่: แรงเอาชนะความเฉื่อยและแรงเสียดทานสถิตของวัตถุที่หยุดนิ่ง' }
+            ],
+            level3: [
+                { id: 'f1', targetId: 'balanced', text: 'ผลักตู้หนักแล้วตู้ไม่ขยับ', emoji: '🗿', explanation: 'แรงลัพธ์ = 0: แรงผลักมีขนาดเท่ากับแรงเสียดทานสถิต ตู้จึงสมดุลและไม่เคลื่อนที่' },
+                { id: 'f2', targetId: 'unbalanced', text: 'ดึงกล่องบนพื้นลื่นจนขยับ', emoji: '⛸️', explanation: 'แรงลัพธ์ > 0: แรงดึงมีมากกว่าแรงต้าน วัตถุจึงมีความเร่งและเคลื่อนที่' },
+                { id: 'f3', targetId: 'friction_high', text: 'ลากวัตถุบนพื้นถนนขรุขระ', emoji: '🧱', explanation: 'แรงเสียดทานสูง: พื้นผิวขรุขระเกิดต้านการเคลื่อนที่มากกว่าพื้นผิวเรียบ' }
+            ]
+        };
+
+        const LEVEL_CONFIGS = [
+            {
+                id: 1,
+                title: "ด่านที่ 1: แยกประเภทของแรง",
+                desc: "จำแนกสถานการณ์ว่าเป็น 'แรงดึง' หรือ 'แรงผลัก'",
+                targets: [
+                    { id: 'pull', text: '📥 แรงดึง\n(Pull Force)', x: 0.28, y: 0.28, w: 0.20, h: 0.12, color: '#2563eb', activeColor: '#60a5fa' },
+                    { id: 'push', text: '📤 แรงผลัก\n(Push Force)', x: 0.72, y: 0.28, w: 0.20, h: 0.12, color: '#dc2626', activeColor: '#f87171' }
+                ],
+                getItemCount: 3,
+                summaryTitle: "สรุปบทเรียน: แรงดึง & แรงผลัก",
+                summaryPoints: [
+                    { icon: "📥", title: "แรงดึง (Pull Force)", detail: "การออกแรงกระทำต่อวัตถุแล้วทำให้วัตถุเคลื่อนที่เข้าหาตัวผู้ตอบแรง เช่น การลากกระเป๋า, เล่นชักเย่อ, เปิดลิ้นชัก" },
+                    { icon: "📤", title: "แรงผลัก (Push Force)", detail: "การออกแรงกระทำต่อวัตถุแล้วทำให้วัตถุเคลื่อนที่ห่างออกจากตัวผู้ตอบแรง เช่น การเตะฟุตบอล, เข็นรถช้อปปิ้ง, กดกริ่ง" },
+                    { icon: "💡", title: "หลักสำคัญทางวิทยาศาสตร์", detail: "ทั้งแรงดึงและแรงผลักจัดเป็น 'แรงสัมผัส' ที่ต้องมีการสัมผัสโดยตรงระหว่างผู้ใช้แรงและวัตถุ" }
+                ]
+            },
+            {
+                id: 2,
+                title: "ด่านที่ 2: ผลของแรงต่อการเคลื่อนที่",
+                desc: "ระบุว่าแรงกระทำส่งผลต่อการเคลื่อนที่อย่างไร",
+                targets: [
+                    { id: 'faster', text: '⚡ เคลื่อนที่เร็วขึ้น', x: 0.18, y: 0.28, w: 0.16, h: 0.12, color: '#059669', activeColor: '#34d399' },
+                    { id: 'slower', text: '🛑 ช้าลง / หยุดนิ่ง', x: 0.39, y: 0.28, w: 0.16, h: 0.12, color: '#d97706', activeColor: '#fbbf24' },
+                    { id: 'change_dir', text: '🔄 เปลี่ยนทิศทาง', x: 0.61, y: 0.28, w: 0.16, h: 0.12, color: '#7c3aed', activeColor: '#a78bfa' },
+                    { id: 'start_move', text: '🚀 เริ่มเคลื่อนที่', x: 0.82, y: 0.28, w: 0.16, h: 0.12, color: '#db2777', activeColor: '#f472b6' }
+                ],
+                getItemCount: 3,
+                summaryTitle: "สรุปบทเรียน: ผลของแรงต่อสถานะการเคลื่อนที่",
+                summaryPoints: [
+                    { icon: "🚀", title: "เริ่มเคลื่อนที่", detail: "เมื่อออกแรงกระทำต่อวัตถุหยุดนิ่ง แรงจะเอาชนะความเฉื่อยและแรงเสียดทานสถิต ทำให้วัตถุเคลื่อนที่" },
+                    { icon: "⚡", title: "เคลื่อนที่เร็วขึ้น", detail: "ออกแรงกระทำในทิศทางเดียวกับการเคลื่อนที่เดิม จะช่วยเพิ่มอัตราเร็วและความเร็ววัตถุ" },
+                    { icon: "🛑", title: "ช้าลงหรือหยุดนิ่ง", detail: "ออกแรงกระทำในทิศทางตรงข้ามกับการเคลื่อนที่ จะต้านและลดความเร็วของวัตถุจนหยุด" },
+                    { icon: "🔄", title: "เปลี่ยนทิศทาง", detail: "ออกแรงกระทำทำมุมกับการเคลื่อนที่เดิม เช่น การตีลูกแบดมินตันโต้ตอบ จะเปลี่ยนทิศทางการเคลื่อนที่" }
+                ]
+            },
+            {
+                id: 3,
+                title: "ด่านที่ 3: แรงเสียดทาน & แรงลัพธ์",
+                desc: "วิเคราะห์การสมดุลของแรงเสียดทานและแรงลัพธ์",
+                targets: [
+                    { id: 'balanced', text: '⚖️ แรงลัพธ์ = 0\n(วัตถุไม่ขยับ)', x: 0.22, y: 0.28, w: 0.18, h: 0.12, color: '#475569', activeColor: '#94a3b8' },
+                    { id: 'unbalanced', text: '💥 แรงลัพธ์ > 0\n(วัตถุเคลื่อนที่)', x: 0.50, y: 0.28, w: 0.18, h: 0.12, color: '#0284c7', activeColor: '#38bdf8' },
+                    { id: 'friction_high', text: '🧱 แรงเสียดทานสูง\n(ต้านการเคลื่อนที่)', x: 0.78, y: 0.28, w: 0.18, h: 0.12, color: '#b45309', activeColor: '#f59e0b' }
+                ],
+                getItemCount: 3,
+                summaryTitle: "สรุปบทเรียน: แรงเสียดทานและแรงลัพธ์",
+                summaryPoints: [
+                    { icon: "⚖️", title: "แรงลัพธ์ = 0 (Balanced Force)", detail: "เมื่อแรงที่กระทำตรงข้ามกันมีขนาดเท่ากัน ผลรวมของแรงเป็นศูนย์ วัตถุจะสมดุลและหยุดนิ่งไม่ขยับ" },
+                    { icon: "💥", title: "แรงลัพธ์ > 0 (Unbalanced Force)", detail: "เมื่อแรงกระทำมีขนาดไม่เท่ากัน เกิดแรงสุทธิมากกว่าศูนย์ วัตถุจะเกิดความเร่งและเปลี่ยนการเคลื่อนที่" },
+                    { icon: "🧱", title: "แรงเสียดทาน (Friction Force)", detail: "แรงที่เกิดขึ้นบริเวณผิวสัมผัส มีทิศทางต้านการเคลื่อนที่เสมอ พื้นขรุขระจะมีแรงเสียดทานสูงกว่าพื้นเรียบ" }
+                ]
+            }
+        ];
+
+        function resizeCanvas() {
+            canvasElement.width = window.innerWidth;
+            canvasElement.height = window.innerHeight;
+        }
+        window.addEventListener('resize', resizeCanvas);
+        resizeCanvas();
+
+        function toPixel(normX, normY) {
+            return { x: normX * canvasElement.width, y: normY * canvasElement.height };
+        }
+        function toNorm(pixelX, pixelY) {
+            return { x: pixelX / canvasElement.width, y: pixelY / canvasElement.height };
+        }
+        function lerp(start, end, amt) {
+            return (1 - amt) * start + amt * end;
+        }
+
+        function shuffleArray(arr) {
+            const array = [...arr];
+            for (let i = array.length - 1; i > 0; i--) {
+                const j = Math.floor(Math.random() * (i + 1));
+                [array[i], array[j]] = [array[j], array[i]];
+            }
+            return array;
+        }
+
+        function roundRect(ctx, x, y, width, height, radius, fill, stroke) {
+            if (typeof radius === 'number') {
+                radius = {tl: radius, tr: radius, br: radius, bl: radius};
+            }
+            ctx.beginPath();
+            ctx.moveTo(x + radius.tl, y);
+            ctx.lineTo(x + width - radius.tr, y);
+            ctx.quadraticCurveTo(x + width, y, x + width, y + radius.tr);
+            ctx.lineTo(x + width, y + height - radius.br);
+            ctx.quadraticCurveTo(x + width, y + height, x + width - radius.br, y + height);
+            ctx.lineTo(x + radius.bl, y + height);
+            ctx.quadraticCurveTo(x, y + height, x, y + height - radius.bl);
+            ctx.lineTo(x, y + radius.tl);
+            ctx.quadraticCurveTo(x, y, x + radius.tl, y);
+            ctx.closePath();
+            if (fill) ctx.fill();
+            if (stroke) ctx.stroke();
+        }
+
+        /* Particle System */
+        class Particle {
+            constructor(x, y, color) {
+                this.x = x;
+                this.y = y;
+                this.vx = (Math.random() - 0.5) * 14;
+                this.vy = (Math.random() - 0.5) * 14 - 3;
+                this.life = 1.0;
+                this.decay = Math.random() * 0.03 + 0.015;
+                this.color = color;
+                this.size = Math.random() * 7 + 3;
+            }
+            update() {
+                this.x += this.vx;
+                this.y += this.vy;
+                this.vy += 0.28;
+                this.life -= this.decay;
+            }
+            draw(ctx) {
+                ctx.save();
+                ctx.globalAlpha = Math.max(0, this.life);
+                ctx.fillStyle = this.color;
+                ctx.beginPath();
+                ctx.arc(this.x, this.y, this.size, 0, Math.PI * 2);
+                ctx.fill();
+                ctx.restore();
+            }
+        }
+
+        function createExplosion(normX, normY, color) {
+            const pos = toPixel(normX, normY);
+            for (let i = 0; i < 35; i++) {
+                state.particles.push(new Particle(pos.x, pos.y, color));
+            }
+        }
+
+        function updateInputPosition(clientX, clientY, source) {
+            if (state.input.source === 'hand' && source !== 'hand') return;
+            
+            const norm = toNorm(clientX, clientY);
+            state.input.x = lerp(state.input.x, norm.x, 0.5);
+            state.input.y = lerp(state.input.y, norm.y, 0.5);
+            state.input.source = source;
+            if (source !== 'hand') state.input.handLandmarks = null;
+        }
+
+        // Pointer Event Handlers
+        window.addEventListener('mousemove', (e) => updateInputPosition(e.clientX, e.clientY, 'mouse'));
+        window.addEventListener('mousedown', (e) => {
+            updateInputPosition(e.clientX, e.clientY, 'mouse');
+            state.input.isGrabbing = true;
+            audioSynth.playPinch();
+        });
+        window.addEventListener('mouseup', () => state.input.isGrabbing = false);
+
+        window.addEventListener('touchmove', (e) => {
+            if (e.touches.length > 0) updateInputPosition(e.touches[0].clientX, e.touches[0].clientY, 'touch');
+        }, { passive: true });
+        window.addEventListener('touchstart', (e) => {
+            if (e.touches.length > 0) {
+                updateInputPosition(e.touches[0].clientX, e.touches[0].clientY, 'touch');
+                state.input.isGrabbing = true;
+                audioSynth.playPinch();
+            }
+        }, { passive: true });
+        window.addEventListener('touchend', () => state.input.isGrabbing = false);
+
+        let hands = null;
+        let camera = null;
+
+        function initMediaPipeAR() {
+            try {
+                if (typeof Hands === 'undefined') {
+                    throw new Error("MediaPipe Hands library not loaded");
+                }
+
+                hands = new Hands({
+                    locateFile: (file) => `https://cdn.jsdelivr.net/npm/@mediapipe/hands/${file}`
+                });
+
+                hands.setOptions({
+                    maxNumHands: 1,
+                    modelComplexity: 1,
+                    minDetectionConfidence: 0.6,
+                    minTrackingConfidence: 0.6
+                });
+
+                hands.onResults((results) => {
+                    if (results.multiHandLandmarks && results.multiHandLandmarks.length > 0) {
+                        const landmarks = results.multiHandLandmarks[0];
+                        state.input.handLandmarks = landmarks;
+                        state.input.source = 'hand';
+
+                        const indexTip = landmarks[8];
+                        const thumbTip = landmarks[4];
+
+                        const rawX = 1 - ((indexTip.x + thumbTip.x) / 2);
+                        const rawY = (indexTip.y + thumbTip.y) / 2;
+
+                        state.input.x = lerp(state.input.x, rawX, 0.5);
+                        state.input.y = lerp(state.input.y, rawY, 0.5);
+
+                        const dx = indexTip.x - thumbTip.x;
+                        const dy = indexTip.y - thumbTip.y;
+                        const distance = Math.sqrt(dx * dx + dy * dy);
+                        
+                        const wasGrabbing = state.input.isGrabbing;
+                        state.input.isGrabbing = distance < 0.085;
+
+                        if (state.input.isGrabbing && !wasGrabbing) {
+                            audioSynth.playPinch();
+                        }
+                    } else {
+                        state.input.handLandmarks = null;
+                        if (state.input.source === 'hand') {
+                            state.input.isGrabbing = false;
+                        }
+                    }
+                });
+
+                if (typeof Camera !== 'undefined') {
+                    camera = new Camera(videoElement, {
+                        onFrame: async () => {
+                            if (state.useCameraBackground && hands) {
+                                await hands.send({ image: videoElement });
+                            }
+                        },
+                        width: 1280,
+                        height: 720
+                    });
+
+                    camera.start().then(() => {
+                        state.cameraActive = true;
+                        loadingStatus.innerHTML = "<i class='fa-solid fa-circle-check text-green-400'></i> ระบบ AR พร้อมใช้งานแล้ว!";
+                        uiStatusText.textContent = "โหมด AR (กล้อง)";
+                        uiStatusDot.classList.replace('bg-amber-400', 'bg-green-500');
+                    }).catch(err => {
+                        console.warn("Camera start failed:", err);
+                        fallbackToTouchMode("ไม่สามารถเข้าถึงกล้องได้");
+                    });
+                } else {
+                    fallbackToTouchMode("ไม่พบ Camera Utils");
+                }
+            } catch (e) {
+                console.warn("MediaPipe AR initialization error:", e);
+                fallbackToTouchMode("ระบบ AR ไม่พร้อมใช้งาน");
+            }
+        }
+
+        function fallbackToTouchMode(msg) {
+            state.useCameraBackground = false;
+            state.input.source = 'mouse';
+            loadingStatus.innerHTML = `<i class='fa-solid fa-circle-info text-amber-400'></i> ${msg} (ใช้โหมดสัมผัส/เมาส์แทน)`;
+            uiStatusDot.classList.replace('bg-amber-400', 'bg-amber-500');
+            uiStatusText.textContent = "โหมดสัมผัส/เมาส์";
+        }
+
+        window.addEventListener('load', () => {
+            initMediaPipeAR();
+        });
+
+        function showEducationalToast(title, desc) {
+            document.getElementById('toast-title').textContent = title;
+            document.getElementById('toast-desc').textContent = desc;
+            eduToast.classList.remove('hidden');
+            
+            setTimeout(() => {
+                eduToast.classList.add('hidden');
+            }, 3800);
+        }
+
+        function showLevelInstruction(title, desc) {
+            instructionUI.classList.remove('hidden');
+            document.getElementById('instruction-title').textContent = title;
+            document.getElementById('instruction-desc').textContent = desc;
+            
+            setTimeout(() => {
+                instructionUI.classList.add('hidden');
+            }, 2500);
+        }
+
+        function loadLevel(index) {
+            if (index >= LEVEL_CONFIGS.length) {
+                endGame();
+                return;
+            }
+            
+            const config = LEVEL_CONFIGS[index];
+            state.currentLevelIndex = index;
+            uiLevel.textContent = index + 1;
+
+            showLevelInstruction(config.title, config.desc);
+
+            state.targets = JSON.parse(JSON.stringify(config.targets));
+
+            let poolKey = `level${index + 1}`;
+            let rawQuestions = QUESTION_POOL[poolKey] || [];
+            let shuffledQuestions = shuffleArray(rawQuestions).slice(0, config.getItemCount);
+
+            const total = shuffledQuestions.length;
+            state.items = shuffledQuestions.map((q, idx) => {
+                const startX = (idx + 1) / (total + 1);
+                return {
+                    ...q,
+                    startX: startX,
+                    startY: 0.88,
+                    x: startX,
+                    y: 0.88,
+                    w: 0.22,
+                    h: 0.12,
+                    scale: 1.0
+                };
+            });
+            
+            state.draggedItem = null;
+        }
+
+        function showLevelSummaryModal(config) {
+            audioSynth.playLevelComplete();
+            
+            document.getElementById('summary-level-num').textContent = config.id;
+            document.getElementById('summary-level-title').textContent = config.summaryTitle;
+            
+            const container = document.getElementById('summary-points-container');
+            container.innerHTML = '';
+            
+            config.summaryPoints.forEach(point => {
+                const cardHtml = `
+                    <div class="glass-panel p-3.5 rounded-xl border border-cyan-500/20 flex items-start gap-3 bg-slate-900/60">
+                        <div class="text-2xl shrink-0 mt-0.5">${point.icon}</div>
+                        <div>
+                            <h4 class="text-xs sm:text-sm font-bold text-cyan-300 mb-0.5">${point.title}</h4>
+                            <p class="text-xs text-gray-200 leading-relaxed font-normal">${point.detail}</p>
+                        </div>
+                    </div>
+                `;
+                container.innerHTML += cardHtml;
+            });
+            
+            if (config.id >= LEVEL_CONFIGS.length) {
+                btnNextLevel.innerHTML = `<span>ดูสรุปผลการเล่นรวม</span> <i class="fa-solid fa-trophy text-yellow-300"></i>`;
+            } else {
+                btnNextLevel.innerHTML = `<span>ลุยต่อด่านถัดไป (${config.id + 1})</span> <i class="fa-solid fa-arrow-right"></i>`;
+            }
+            
+            screenLevelSummary.classList.remove('hidden');
+        }
+
+        function addScore(points) {
+            state.score += points;
+            uiScore.childNodes[0].nodeValue = `${state.score} `;
+        }
+
+        function updateCombo(reset = false) {
+            if (reset) {
+                state.combo = 0;
+                uiCombo.classList.add('scale-0');
+                uiCombo.classList.add('hidden');
+            } else {
+                state.combo++;
+                if (state.combo > 1) {
+                    uiComboCount.textContent = state.combo;
+                    uiCombo.classList.remove('hidden');
+                    uiCombo.classList.remove('scale-0');
+                    uiCombo.classList.add('scale-100');
+                }
+            }
+        }
+
+        function checkCollision(item, target) {
+            return (
+                item.x + item.w/2 > target.x - target.w/2 &&
+                item.x - item.w/2 < target.x + target.w/2 &&
+                item.y + item.h/2 > target.y - target.h/2 &&
+                item.y - item.h/2 < target.y + target.h/2
+            );
+        }
+
+        function checkPointInRect(px, py, rx, ry, rw, rh) {
+            return px >= rx - rw/2 && px <= rx + rw/2 && py >= ry - rh/2 && py <= ry + rh/2;
+        }
+
+        function updateGameLogic() {
+            if (!state.isRunning) return;
+
+            let isHovering = false;
+
+            if (state.draggedItem) {
+                isHovering = true;
+                
+                state.draggedItem.x = lerp(state.draggedItem.x, state.input.x + state.grabOffset.x, 0.45);
+                state.draggedItem.y = lerp(state.draggedItem.y, state.input.y + state.grabOffset.y, 0.45);
+                state.draggedItem.scale = lerp(state.draggedItem.scale, 1.12, 0.2);
+
+                if (!state.input.isGrabbing) {
+                    let matchedTarget = null;
+                    
+                    for (const target of state.targets) {
+                        if (checkCollision(state.draggedItem, target)) {
+                            matchedTarget = target;
+                            break;
+                        }
+                    }
+
+                    if (matchedTarget) {
+                        if (state.draggedItem.targetId === matchedTarget.id) {
+                            // Correct Choice
+                            audioSynth.playCorrect();
+                            createExplosion(matchedTarget.x, matchedTarget.y, matchedTarget.activeColor);
+                            updateCombo(false);
+                            const bonus = state.combo * 20;
+                            addScore(100 + bonus);
+
+                            showEducationalToast(state.draggedItem.text, state.draggedItem.explanation);
+
+                            state.items = state.items.filter(i => i.id !== state.draggedItem.id);
+
+                            if (state.items.length === 0) {
+                                const currentConfig = LEVEL_CONFIGS[state.currentLevelIndex];
+                                setTimeout(() => {
+                                    showLevelSummaryModal(currentConfig);
+                                }, 1200);
+                            }
+                        } else {
+                            // Incorrect Choice
+                            audioSynth.playWrong();
+                            createExplosion(state.draggedItem.x, state.draggedItem.y, '#ef4444');
+                            updateCombo(true);
+                            
+                            state.draggedItem.x = state.draggedItem.startX;
+                            state.draggedItem.y = state.draggedItem.startY;
+                        }
+                    } else {
+                        state.draggedItem.x = state.draggedItem.startX;
+                        state.draggedItem.y = state.draggedItem.startY;
+                    }
+
+                    state.draggedItem.scale = 1.0;
+                    state.draggedItem = null;
+                }
+            } else {
+                for (let i = state.items.length - 1; i >= 0; i--) {
+                    const item = state.items[i];
+                    if (checkPointInRect(state.input.x, state.input.y, item.x, item.y, item.w * 1.2, item.h * 1.2)) {
+                        isHovering = true;
+                        item.scale = lerp(item.scale, 1.08, 0.2);
+                        
+                        if (state.input.isGrabbing) {
+                            state.draggedItem = item;
+                            state.grabOffset.x = item.x - state.input.x;
+                            state.grabOffset.y = item.y - state.input.y;
+                            
+                            state.items.splice(i, 1);
+                            state.items.push(item);
+                            break;
+                        }
+                    } else {
+                        item.scale = lerp(item.scale, 1.0, 0.1);
+                    }
+                }
+            }
+
+            state.input.isHovering = isHovering;
+
+            // Particles update
+            for (let i = state.particles.length - 1; i >= 0; i--) {
+                state.particles[i].update();
+                if (state.particles[i].life <= 0) state.particles.splice(i, 1);
+            }
+        }
+
+        function drawLoop(timestamp) {
+            const dt = timestamp - state.lastTime;
+            state.lastTime = timestamp;
+            if (dt > 0) {
+                state.fps = Math.round(1000 / dt);
+                if (Math.random() < 0.05) uiFps.textContent = state.fps;
+            }
+
+            updateGameLogic();
+
+            const cw = canvasElement.width;
+            const ch = canvasElement.height;
+
+            canvasCtx.clearRect(0, 0, cw, ch);
+
+            // 1. Camera Background or Sci-Fi Grid
+            if (state.useCameraBackground && videoElement.readyState >= 2 && state.input.source === 'hand') {
+                canvasCtx.save();
+                canvasCtx.scale(-1, 1);
+                canvasCtx.translate(-cw, 0);
+                
+                const videoRatio = videoElement.videoWidth / videoElement.videoHeight;
+                const canvasRatio = cw / ch;
+                let dw, dh, dx, dy;
+
+                if (canvasRatio > videoRatio) {
+                    dw = cw; dh = cw / videoRatio;
+                    dx = 0; dy = (ch - dh) / 2;
+                } else {
+                    dw = ch * videoRatio; dh = ch;
+                    dx = (cw - dw) / 2; dy = 0;
+                }
+                
+                canvasCtx.drawImage(videoElement, dx, dy, dw, dh);
+                canvasCtx.restore();
+                
+                canvasCtx.fillStyle = 'rgba(11, 15, 25, 0.72)';
+                canvasCtx.fillRect(0, 0, cw, ch);
+            } else {
+                const grad = canvasCtx.createRadialGradient(cw/2, ch/2, 0, cw/2, ch/2, Math.max(cw, ch));
+                grad.addColorStop(0, '#1e293b');
+                grad.addColorStop(1, '#0b0f19');
+                canvasCtx.fillStyle = grad;
+                canvasCtx.fillRect(0, 0, cw, ch);
+                
+                canvasCtx.strokeStyle = 'rgba(6, 182, 212, 0.12)';
+                canvasCtx.lineWidth = 1.5;
+                for (let i = 0; i < cw; i += 45) { canvasCtx.beginPath(); canvasCtx.moveTo(i, 0); canvasCtx.lineTo(i, ch); canvasCtx.stroke(); }
+                for (let i = 0; i < ch; i += 45) { canvasCtx.beginPath(); canvasCtx.moveTo(0, i); canvasCtx.lineTo(cw, i); canvasCtx.stroke(); }
+            }
+
+            if (state.isRunning) {
+                // 2. Target Drop Zones
+                state.targets.forEach(target => {
+                    const pos = toPixel(target.x, target.y);
+                    const size = toPixel(target.w, target.h);
+                    const isHovered = state.draggedItem && checkCollision(state.draggedItem, target);
+                    const color = isHovered ? target.activeColor : target.color;
+                    
+                    canvasCtx.save();
+                    canvasCtx.setLineDash([8, 6]);
+                    canvasCtx.lineDashOffset = -timestamp / 20;
+                    canvasCtx.strokeStyle = color;
+                    canvasCtx.lineWidth = isHovered ? 4 : 2.5;
+                    canvasCtx.fillStyle = isHovered ? color + '55' : color + '22';
+                    
+                    const rx = pos.x - size.x/2;
+                    const ry = pos.y - size.y/2;
+                    roundRect(canvasCtx, rx, ry, size.x, size.y, 16, true, true);
+                    
+                    canvasCtx.shadowColor = 'rgba(0, 0, 0, 0.8)';
+                    canvasCtx.shadowBlur = 8;
+                    canvasCtx.fillStyle = '#ffffff';
+                    canvasCtx.font = 'bold ' + Math.min(15, size.x/8) + 'px Kanit';
+                    canvasCtx.textAlign = 'center';
+                    canvasCtx.textBaseline = 'middle';
+                    
+                    const lines = target.text.split('\n');
+                    lines.forEach((line, i) => {
+                        canvasCtx.fillText(line, pos.x, pos.y + (i - (lines.length-1)/2) * 18);
+                    });
+                    canvasCtx.restore();
+                });
+
+                // 3. Draggable Question Cards
+                state.items.forEach(item => {
+                    const pos = toPixel(item.x, item.y);
+                    const size = toPixel(item.w * 1.1, item.h * 1.1);
+                    
+                    canvasCtx.save();
+                    canvasCtx.translate(pos.x, pos.y);
+                    canvasCtx.scale(item.scale, item.scale);
+                    
+                    if (item === state.draggedItem) {
+                        canvasCtx.shadowColor = 'rgba(6, 182, 212, 1)';
+                        canvasCtx.shadowBlur = 30;
+                        canvasCtx.rotate(Math.sin(timestamp/100) * 0.04);
+                    } else {
+                        canvasCtx.shadowColor = 'rgba(0, 0, 0, 0.6)';
+                        canvasCtx.shadowBlur = 16;
+                        canvasCtx.shadowOffsetY = 8;
+                    }
+
+                    const rx = -size.x/2;
+                    const ry = -size.y/2;
+                    
+                    const grad = canvasCtx.createLinearGradient(rx, ry, rx+size.x, ry+size.y);
+                    grad.addColorStop(0, '#ffffff');
+                    grad.addColorStop(1, '#f8fafc');
+                    
+                    canvasCtx.fillStyle = grad;
+                    canvasCtx.strokeStyle = (item === state.draggedItem) ? '#06b6d4' : '#38bdf8';
+                    canvasCtx.lineWidth = (item === state.draggedItem) ? 4 : 2.5;
+                    roundRect(canvasCtx, rx, ry, size.x, size.y, 16, true, true);
+
+                    canvasCtx.shadowBlur = 0;
+                    canvasCtx.font = Math.min(36, size.y * 0.42) + 'px Arial';
+                    canvasCtx.textAlign = 'center';
+                    canvasCtx.textBaseline = 'middle';
+                    canvasCtx.fillText(item.emoji, 0, -size.y * 0.14);
+                    
+                    canvasCtx.fillStyle = '#030712';
+                    canvasCtx.font = 'bold ' + Math.min(16, size.x/10) + 'px Kanit';
+                    canvasCtx.fillText(item.text, 0, size.y * 0.28);
+                    
+                    canvasCtx.restore();
+                });
+
+                // 4. Particle Effects
+                state.particles.forEach(p => p.draw(canvasCtx));
+
+                // 5. MediaPipe Hand Landmarks Render
+                if (state.input.source === 'hand' && state.input.handLandmarks) {
+                    canvasCtx.save();
+                    canvasCtx.scale(-1, 1);
+                    canvasCtx.translate(-cw, 0);
+                    
+                    if (typeof drawConnectors === 'function' && typeof HAND_CONNECTIONS !== 'undefined') {
+                        drawConnectors(canvasCtx, state.input.handLandmarks, HAND_CONNECTIONS, { color: '#00f3ff', lineWidth: 3 });
+                    }
+                    if (typeof drawLandmarks === 'function') {
+                        drawLandmarks(canvasCtx, state.input.handLandmarks, { color: '#facc15', lineWidth: 1, radius: 3 });
+                    }
+
+                    canvasCtx.restore();
+                }
+
+                // 6. Pointer & Pinch Cursor Overlay
+                const cursorPos = toPixel(state.input.x, state.input.y);
+                canvasCtx.save();
+                
+                canvasCtx.beginPath();
+                canvasCtx.arc(cursorPos.x, cursorPos.y, state.input.isGrabbing ? 16 : 22, 0, 2 * Math.PI);
+                
+                if (state.input.isGrabbing) {
+                    canvasCtx.fillStyle = 'rgba(34, 197, 94, 0.9)';
+                    canvasCtx.strokeStyle = '#ffffff';
+                    canvasCtx.lineWidth = 4;
+                } else if (state.input.isHovering) {
+                    canvasCtx.fillStyle = 'rgba(6, 182, 212, 0.6)';
+                    canvasCtx.strokeStyle = '#38bdf8';
+                    canvasCtx.lineWidth = 3;
+                } else {
+                    canvasCtx.fillStyle = 'rgba(255, 255, 255, 0.2)';
+                    canvasCtx.strokeStyle = 'rgba(255, 255, 255, 0.8)';
+                    canvasCtx.lineWidth = 2;
+                }
+                
+                canvasCtx.fill();
+                canvasCtx.stroke();
+
+                canvasCtx.beginPath();
+                canvasCtx.arc(cursorPos.x, cursorPos.y, 4, 0, 2 * Math.PI);
+                canvasCtx.fillStyle = '#ffffff';
+                canvasCtx.fill();
+
+                if (state.input.source === 'hand') {
+                    canvasCtx.font = 'bold 12px Kanit';
+                    canvasCtx.textAlign = 'center';
+                    canvasCtx.fillStyle = state.input.isGrabbing ? '#4ade80' : '#38bdf8';
+                    canvasCtx.shadowColor = 'rgba(0, 0, 0, 0.9)';
+                    canvasCtx.shadowBlur = 6;
+                    canvasCtx.fillText(state.input.isGrabbing ? '✊ จับอยู่ (GRAB)' : '🖐️ จีบนิ้วเพื่อจับ', cursorPos.x, cursorPos.y + 34);
+                }
+                
+                canvasCtx.restore();
+            }
+
+            requestAnimationFrame(drawLoop);
+        }
+
+        requestAnimationFrame(drawLoop);
+
+        function startTimer() {
+            state.startTime = Date.now();
+            state.elapsedSeconds = 0;
+            clearInterval(state.timerInterval);
+            
+            state.timerInterval = setInterval(() => {
+                if (!state.isRunning) return;
+                state.elapsedSeconds = Math.floor((Date.now() - state.startTime) / 1000);
+                
+                const mins = String(Math.floor(state.elapsedSeconds / 60)).padStart(2, '0');
+                const secs = String(state.elapsedSeconds % 60).padStart(2, '0');
+                uiTimer.textContent = `${mins}:${secs}`;
+            }, 1000);
+        }
+
+        function startGame(mode = 'ar') {
+            audioSynth.init();
+            
+            if (mode === 'touch') {
+                state.useCameraBackground = false;
+                state.input.source = 'mouse';
+                uiStatusText.textContent = "โหมดสัมผัส/เมาส์";
+                uiStatusDot.classList.replace('bg-amber-400', 'bg-amber-500');
+            } else {
+                state.useCameraBackground = true;
+                if (!state.cameraActive) {
+                    fallbackToTouchMode("ไม่พบสัญญาณกล้อง");
+                }
+            }
+
+            screenStart.classList.add('hidden');
+            screenLevelSummary.classList.add('hidden');
+            screenEnd.classList.add('hidden');
+            document.getElementById('hud').classList.remove('hidden');
+            
+            state.score = 0;
+            state.combo = 0;
+            state.isRunning = true;
+            addScore(0);
+            updateCombo(true);
+            
+            startTimer();
+            loadLevel(0);
+        }
+
+        function calculateRankAndStars() {
+            let stars = 3;
+            if (state.score < 300) stars = 2;
+            if (state.score < 200) stars = 1;
+
+            let rank = "ระดับ: ผู้เริ่มต้นศึกษาเรื่องแรง";
+            if (stars === 3) rank = "🏆 ระดับ: ปรมาจารย์แห่งแรง (Force Master)";
+            else if (stars === 2) rank = "🌟 ระดับ: นักฟิสิกส์รุ่นเยาว์ (Physics Explorer)";
+
+            return { stars, rank };
+        }
+
+        function endGame() {
+            state.isRunning = false;
+            clearInterval(state.timerInterval);
+            audioSynth.playVictory();
+            
+            document.getElementById('hud').classList.add('hidden');
+            screenLevelSummary.classList.add('hidden');
+            screenEnd.classList.remove('hidden');
+            
+            const mins = String(Math.floor(state.elapsedSeconds / 60)).padStart(2, '0');
+            const secs = String(state.elapsedSeconds % 60).padStart(2, '0');
+            
+            document.getElementById('final-score').textContent = state.score;
+            document.getElementById('final-time').textContent = `${mins}:${secs}`;
+            
+            const { stars, rank } = calculateRankAndStars();
+            document.getElementById('final-rank').textContent = rank;
+            
+            const starsContainer = document.getElementById('final-stars');
+            starsContainer.innerHTML = '';
+            
+            for (let i = 0; i < 3; i++) {
+                const starHTML = `<i class="fa-solid fa-star ${i < stars ? 'text-yellow-400 drop-shadow-[0_0_8px_rgba(250,204,21,0.8)]' : 'text-gray-600'}"></i>`;
+                setTimeout(() => {
+                    starsContainer.innerHTML += starHTML;
+                }, i * 250);
+            }
+        }
+
+        btnStartAR.addEventListener('click', () => startGame('ar'));
+        btnStartTouch.addEventListener('click', () => startGame('touch'));
+        
+        btnNextLevel.addEventListener('click', () => {
+            screenLevelSummary.classList.add('hidden');
+            const nextIdx = state.currentLevelIndex + 1;
+            if (nextIdx < LEVEL_CONFIGS.length) {
+                loadLevel(nextIdx);
+            } else {
+                endGame();
+            }
+        });
+
+        btnRestart.addEventListener('click', () => {
+            screenEnd.classList.add('hidden');
+            startGame(state.useCameraBackground ? 'ar' : 'touch');
+        });
+
+        btnToggleSound.addEventListener('click', () => {
+            audioSynth.isMuted = !audioSynth.isMuted;
+            btnToggleSound.innerHTML = audioSynth.isMuted ? 
+                '<i class="fa-solid fa-volume-xmark text-sm text-red-400"></i>' : 
+                '<i class="fa-solid fa-volume-high text-sm"></i>';
+        });
+
+        btnToggleCamera.addEventListener('click', () => {
+            state.useCameraBackground = !state.useCameraBackground;
+            btnToggleCamera.classList.toggle('bg-cyan-500/40', state.useCameraBackground);
+        });
+
+    </script>
+</body>
+</html>
